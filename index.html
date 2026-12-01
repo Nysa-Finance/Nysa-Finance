@@ -411,6 +411,85 @@ const dirAStyles = `
 }
 .dirA .nav-cta:hover { background: var(--m1); color: #ffffff; }
 
+/* ─── Proof / Open Curation strip ─────────────────────── */
+.dirA .proof {
+  background: #000000;
+  color: #ffffff;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+.dirA .proof .inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-top: 88px;
+  padding-bottom: 88px;
+}
+.dirA .proof h2 {
+  font-size: 56px;
+  line-height: 1.02;
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  color: #ffffff;
+  max-width: 900px;
+}
+.dirA .proof h2 em {
+  font-family: 'Instrument Serif', serif;
+  font-style: italic;
+  font-weight: 400;
+}
+.dirA .proof-text {
+  margin-top: 28px;
+  max-width: 760px;
+  text-align: center;
+  font-size: 17px;
+  line-height: 1.6;
+  color: rgba(255,255,255,0.7);
+}
+.dirA .proof-stats {
+  margin-top: 64px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid rgba(255,255,255,0.12);
+}
+.dirA .proof-stat {
+  padding: 40px 16px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.dirA .proof-stat + .proof-stat { border-left: 1px solid rgba(255,255,255,0.12); }
+.dirA .proof-num {
+  font-size: 64px;
+  line-height: 1;
+  font-weight: 400;
+  letter-spacing: -0.04em;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.dirA .proof-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.55);
+}
+@media (max-width: 1024px) {
+  .dirA .proof h2 { font-size: 44px; }
+  .dirA .proof-num { font-size: 48px; }
+}
+@media (max-width: 640px) {
+  .dirA .proof .inner { padding-top: 56px; padding-bottom: 56px; }
+  .dirA .proof h2 { font-size: 32px; }
+  .dirA .proof-text { font-size: 15px; }
+  .dirA .proof-stats { grid-template-columns: 1fr; margin-top: 40px; }
+  .dirA .proof-stat { padding: 28px 16px; }
+  .dirA .proof-stat + .proof-stat { border-left: 0; border-top: 1px solid rgba(255,255,255,0.12); }
+  .dirA .proof-num { font-size: 44px; }
+}
+
 /* ─── Hero ────────────────────────────────────────────── */
 .dirA .hero {
   background: #000000;
@@ -2281,6 +2360,23 @@ const dirAStyles = `
 
 function DirectionA() {
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [tvl, setTvl] = React.useState(null);
+  React.useEffect(() => {
+    // Live TVL from DefiLlama (https://defillama.com/protocol/nysa)
+    let cancelled = false;
+    fetch('https://api.llama.fi/tvl/nysa')
+      .then((r) => r.json())
+      .then((v) => { if (!cancelled && typeof v === 'number') setTvl(v); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const fmtUsd = (n) => {
+    if (n == null) return '—';
+    if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'K';
+    return '$' + Math.round(n);
+  };
   return (
     <div className="dirA">
       <style dangerouslySetInnerHTML={{ __html: dirAStyles }} />
@@ -2332,6 +2428,33 @@ function DirectionA() {
           </div>
           <div className="hero-video">
             <video src="assets/hero.mp4" autoPlay muted loop playsInline></video>
+          </div>
+        </div>
+      </section>
+
+      {/* ─── Proof — Open Curation + key numbers ─── */}
+      <section className="proof">
+        <div className="inner">
+          <h2>
+            Deposit Cap reached in 20 Days.<br />
+            DeFi Needs the <em>Open Curation.</em>
+          </h2>
+          <p className="proof-text">
+            Featured by Solana, Ondo Finance, and Plume, and backed by Superteam, Nysa is seeing a clear consensus from both retail users and major institutions: curation must be governance-driven, supported by more advanced and transparent risk management systems.
+          </p>
+          <div className="proof-stats">
+            <div className="proof-stat">
+              <div className="proof-num">{fmtUsd(tvl)}</div>
+              <div className="proof-label">AUM</div>
+            </div>
+            <div className="proof-stat">
+              <div className="proof-num">+150</div>
+              <div className="proof-label">Unique Users</div>
+            </div>
+            <div className="proof-stat">
+              <div className="proof-num">+60</div>
+              <div className="proof-label">Active Depositors</div>
+            </div>
           </div>
         </div>
       </section>
