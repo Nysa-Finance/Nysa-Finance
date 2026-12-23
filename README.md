@@ -1,3 +1,3 @@
 ## Welcome to the Website of Nysa Finance
 
-We optimize, deploy and curate capital-efficient, counterparty-isolated lending Markets for Tokenized Assets and Stablecoins.
+Nysa is the Governance-Driven Curator, born to push the boundaries of DeFi Vaults.
