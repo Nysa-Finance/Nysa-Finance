@@ -5,7 +5,8 @@
     <!-- Anti-clickjacking: GitHub Pages can't send X-Frame-Options / CSP frame-ancestors (and browsers ignore
          frame-ancestors in a <meta>), so the page stays hidden unless it is the top window. If another site
          frames it, it tries to break out; if that's blocked (sandboxed iframe), it stays blank. -->
-    <style id="anti-clickjack">html { display: none !important; }</style>
+    <style id="anti-clickjack">html { display: none !important; }
+</style>
     <script>
       if (window.self === window.top) {
         document.getElementById('anti-clickjack').remove();
@@ -16,10 +17,26 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Nysa | Open Curation for Credit Markets</title>
     <link rel="icon" type="image/png" href="assets/logo.png" />
+    <script>
+      // Favicon: logo ruotato di 90° in senso antiorario
+      (function () {
+        var img = new Image();
+        img.onload = function () {
+          var c = document.createElement('canvas');
+          c.width = img.height; c.height = img.width;
+          var x = c.getContext('2d');
+          x.translate(0, c.height);
+          x.rotate(-Math.PI / 2);
+          x.drawImage(img, 0, 0);
+          try { document.querySelector('link[rel="icon"]').href = c.toDataURL('image/png'); } catch (e) {}
+        };
+        img.src = 'assets/logo.png';
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700;800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@300;400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@500&family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700;800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@300;400;500&display=swap"
       rel="stylesheet"
     />
     <style>
@@ -49,6 +66,244 @@
       "three":"https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js",
       "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
     }}
+    </script>
+    <script type="module">
+      // Sentry: solo il contorno del modello 3D, in #EC008C, in lenta rotazione
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      window.NysaSentryMount = function (container) {
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.autoClear = false;
+        const ratio = Math.min(devicePixelRatio || 1, 2);
+        renderer.setPixelRatio(ratio);
+        renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+        container.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(24, 1, 2, 9);
+        camera.position.set(0, 0, 5.4);
+        const spin = new THREE.Group();
+        scene.add(spin);
+
+        // 1° passaggio: normali e profondità. 2° passaggio: si disegnano solo i bordi.
+        const target = new THREE.WebGLRenderTarget(1, 1, { depthTexture: new THREE.DepthTexture(1, 1) });
+        const edges = new THREE.ShaderMaterial({
+          uniforms: { tN: { value: target.texture }, tD: { value: target.depthTexture }, px: { value: new THREE.Vector2() } },
+          vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+          fragmentShader: `uniform sampler2D tN; uniform sampler2D tD; uniform vec2 px; varying vec2 v;
+            float z(vec2 u){ return (2.0*2.0*9.0)/(9.0+2.0-(texture2D(tD,u).x*2.0-1.0)*(9.0-2.0)); }
+            void main(){
+              vec2 o[4] = vec2[4](vec2(px.x,0.0), vec2(0.0,px.y), px, vec2(px.x,-px.y));
+              float d = 0.0, n = 0.0;
+              for (int i = 0; i < 4; i++) {
+                vec2 a = v + o[i], b = v - o[i];
+                d = max(d, abs(z(a) + z(b) - 2.0*z(v)));
+                n = max(n, distance(texture2D(tN,a), texture2D(tN,b)));
+              }
+              float e = max(smoothstep(0.02, 0.06, d), smoothstep(0.35, 0.65, n));
+              gl_FragColor = vec4(vec3(236.0,0.0,140.0)/255.0*e, e);
+            }`,
+          depthTest: false, depthWrite: false
+        });
+        const post = new THREE.Scene();
+        const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), edges);
+        quad.frustumCulled = false;
+        post.add(quad);
+
+        // occhi: pieni, nascosti dal corpo quando Sentry è di spalle
+        const eyes = new THREE.Group();
+        const front = new THREE.Scene(); // copia del modello solo in profondità + occhi
+        const pivot = new THREE.Group();
+        front.add(pivot);
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let raf = 0, disposed = false, visible = false, ready = false;
+
+        function draw() {
+          if (!ready) return;
+          renderer.setRenderTarget(target); renderer.clear(); renderer.render(scene, camera);
+          renderer.setRenderTarget(null); renderer.clear(); renderer.render(post, camera);
+          pivot.rotation.y = spin.rotation.y;
+          renderer.clearDepth(); renderer.render(front, camera);
+        }
+        function size() {
+          const w = container.offsetWidth || 1, h = container.offsetHeight || 1;
+          renderer.setSize(w, h, false);
+          target.setSize(Math.round(w * ratio), Math.round(h * ratio));
+          edges.uniforms.px.value.set(1 / w, 1 / h); // spessore della linea: circa 2px
+          camera.aspect = w / h; camera.updateProjectionMatrix();
+          draw();
+        }
+        const ro = new ResizeObserver(size); ro.observe(container);
+        const io = new IntersectionObserver((e) => { visible = e[0].isIntersecting; });
+        io.observe(container);
+
+        new GLTFLoader().load('assets/sentry.glb', (gltf) => {
+          if (disposed) return;
+          const normals = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+          gltf.scene.traverse((o) => {
+            if (o.isMesh) { o.geometry.computeVertexNormals(); o.material = normals; }
+          });
+          const center = new THREE.Box3().setFromObject(gltf.scene).getCenter(new THREE.Vector3());
+          gltf.scene.position.sub(center);
+          spin.add(gltf.scene);
+
+          // si trova la superficie del viso e ci si appoggiano le due capsule
+          gltf.scene.updateMatrixWorld(true);
+          const ray = new THREE.Raycaster();
+          const eyeGeo = new THREE.CapsuleGeometry(0.045, 0.1, 6, 16);
+          const eyeMat = new THREE.MeshBasicMaterial({ color: 0xEC008C });
+          [-0.19, 0.19].forEach((x) => {
+            ray.set(new THREE.Vector3(x, 0.42, 5), new THREE.Vector3(0, 0, -1));
+            const hit = ray.intersectObject(gltf.scene, true)[0];
+            if (!hit) return;
+            const eye = new THREE.Mesh(eyeGeo, eyeMat);
+            eye.position.copy(hit.point); eye.position.z += 0.045;
+            eye.scale.z = 0.4;
+            eyes.add(eye);
+          });
+          const mask = gltf.scene.clone(true);
+          const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+          mask.traverse((o) => { if (o.isMesh) { o.material = depthOnly; o.renderOrder = -1; } });
+          pivot.add(mask, eyes);
+          ready = true;
+          size();
+
+          const clock = new THREE.Clock();
+          if (!still) (function tick() {
+            raf = requestAnimationFrame(tick);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            if (!visible) return;
+            spin.rotation.y += dt * 0.15; // velocità di rotazione (un giro in ~40 secondi)
+            draw();
+          })();
+        });
+
+        return () => { disposed = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); target.dispose(); renderer.dispose(); renderer.domElement.remove(); };
+      };
+    </script>
+    <script type="module">
+      // Calibration: superficie 3D che ruota lentamente, in #EC008C
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      window.NysaCalibMount = function (container) {
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+        renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+        container.appendChild(renderer.domElement);
+        const scene = new THREE.Scene();
+        const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2000);
+        camera.position.set(0, 180, 600);
+        camera.lookAt(0, 0, 0);
+        const spin = new THREE.Group();
+        scene.add(spin);
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let raf = 0, disposed = false, visible = false, radius = 0;
+
+        function size() {
+          const w = container.offsetWidth || 1, h = container.offsetHeight || 1;
+          renderer.setSize(w, h, false);
+          const vh = (radius || 1) * 2 * Math.max(0.95, (h / w) * 0.9);
+          camera.top = vh / 2; camera.bottom = -vh / 2;
+          camera.right = vh * w / h / 2; camera.left = -camera.right;
+          camera.updateProjectionMatrix();
+          renderer.render(scene, camera);
+        }
+        const ro = new ResizeObserver(size); ro.observe(container);
+        const io = new IntersectionObserver((e) => { visible = e[0].isIntersecting; });
+        io.observe(container);
+
+        new GLTFLoader().load('assets/algebra.glb', (gltf) => {
+          if (disposed) return;
+          const material = new THREE.ShaderMaterial({
+            side: THREE.DoubleSide,
+            vertexShader: 'varying vec3 p; void main(){ vec4 v = modelViewMatrix*vec4(position,1.0); p = v.xyz; gl_Position = projectionMatrix*v; }',
+            fragmentShader: 'varying vec3 p; void main(){ vec3 n = normalize(cross(dFdx(p), dFdy(p))); float l = abs(dot(n, normalize(vec3(-0.4,0.6,0.7)))); gl_FragColor = vec4(vec3(236.0,0.0,140.0)/255.0*(0.15+0.85*l*l), 1.0); }'
+          });
+          gltf.scene.traverse((o) => { if (o.isMesh) o.material = material; });
+          // centra il modello sull'asse di rotazione
+          const box = new THREE.Box3().setFromObject(gltf.scene);
+          const sphere = box.getBoundingSphere(new THREE.Sphere());
+          gltf.scene.position.sub(sphere.center);
+          spin.add(gltf.scene);
+          radius = sphere.radius * 0.85;
+          size();
+
+          const clock = new THREE.Clock();
+          if (!still) (function tick() {
+            raf = requestAnimationFrame(tick);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            if (!visible) return;
+            spin.rotation.y += dt * 0.05; // velocità di rotazione (radianti al secondo)
+            renderer.render(scene, camera);
+          })();
+        });
+
+        return () => { disposed = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); renderer.domElement.remove(); };
+      };
+    </script>
+    <script type="module">
+      // Wave function (sezione Vaults): superficie animata dal GLB, a tutta larghezza
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      window.NysaWavesMount = function (container) {
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+        renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+        container.appendChild(renderer.domElement);
+        const scene = new THREE.Scene();
+        const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+        camera.position.set(0, 0, 20); // visuale perfettamente orizzontale
+        camera.lookAt(0, 0, 0);
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let raf = 0, disposed = false, visible = false, draw = null;
+        const R = 2.97; // raggio del modello
+
+        function size() {
+          const w = container.offsetWidth || 1, h = container.offsetHeight || 1;
+          renderer.setSize(w, h, false);
+          // zoom sul centro: i bordi del modello escono dallo schermo
+          // dimensione fissa: sotto i 1280px l’onda non rimpicciolisce, si ritaglia ai lati
+          const vw = R * 2 / 1.5 * w / Math.max(w, 1280); // 1.5 = zoom, 1280 = larghezza fissa in px
+          camera.left = -vw / 2; camera.right = vw / 2;
+          camera.top = vw * h / w / 2; camera.bottom = -camera.top;
+          camera.updateProjectionMatrix();
+          if (draw) draw(0);
+        }
+        const ro = new ResizeObserver(size); ro.observe(container);
+        const io = new IntersectionObserver((e) => { visible = e[0].isIntersecting; });
+        io.observe(container);
+
+        new GLTFLoader().load('assets/wave-function.glb', (gltf) => {
+          if (disposed) return;
+          // solo #EC008C, più o meno luminoso secondo l'inclinazione della superficie
+          const material = new THREE.ShaderMaterial({
+            side: THREE.DoubleSide,
+            vertexShader: 'varying vec3 p; void main(){ vec4 w = modelMatrix*vec4(position,1.0); p = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }',
+            fragmentShader: 'varying vec3 p; void main(){ vec3 n = normalize(cross(dFdx(p), dFdy(p))); float l = abs(dot(n, normalize(vec3(-0.3,0.8,0.5)))); float k = 0.5 + 0.5*l; gl_FragColor = vec4(vec3(236.0,0.0,140.0)/255.0*k, 1.0); }'
+          });
+          gltf.scene.traverse((o) => { if (o.isMesh) { o.material = material; o.frustumCulled = false; } });
+          const flat = new THREE.Group();
+          flat.add(gltf.scene);
+          scene.add(flat);
+          const mixer = new THREE.AnimationMixer(gltf.scene);
+          gltf.animations.forEach((a) => mixer.clipAction(a).play());
+          mixer.timeScale = 0.06; // velocità: più basso = più lento
+          draw = (dt) => { mixer.update(dt); renderer.render(scene, camera); };
+          size();
+
+          const clock = new THREE.Clock();
+          if (!still) (function tick() {
+            raf = requestAnimationFrame(tick);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            if (visible) draw(dt);
+          })();
+        });
+
+        return () => { disposed = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); renderer.domElement.remove(); };
+      };
     </script>
     <script type="module">
       // ─── Nysa Sphere — particle hologram (magenta) ────────────────────
@@ -322,9 +577,10 @@ const dirAStyles = `
   padding-top: 18px; padding-bottom: 18px;
 }
 .dirA .nav-logo { display: flex; align-items: center; gap: 10px; }
-.dirA .nav-logo img { width: 34px; height: 34px; }
+.dirA .footer .f-brand img { transform: rotate(-90deg); }
+.dirA .nav-logo img { width: 34px; height: 34px; transform: rotate(-90deg); }
 .dirA .nav-logo span {
-  font-family: 'Space Grotesk', sans-serif;
+  font-family: 'Poppins', sans-serif;
   font-weight: 500; font-size: 22px; letter-spacing: -0.02em;
   color: #ffffff;
 }
@@ -411,11 +667,76 @@ const dirAStyles = `
 }
 .dirA .nav-cta:hover { background: var(--m1); color: #ffffff; }
 
+.dirA .nav-dd { position: relative; }
+.dirA .nav-dd > button { background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; font-size: 14.5px; font-weight: 450; color: rgba(255,255,255,0.7); }
+.dirA .nav-dd > button:hover { color: var(--m1); }
+.dirA .nav-dd-menu { display: none; position: absolute; top: calc(100% + 12px); left: -20px; min-width: 220px; padding: 12px 0; background: rgba(20,20,20,0.55); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; }
+.dirA .nav-dd:hover .nav-dd-menu, .dirA .nav-dd:focus-within .nav-dd-menu { display: flex; flex-direction: column; }
+.dirA .nav-dd-menu a, .dirA .nav-dd-menu .dd-soon { padding: 11px 20px; }
+.dirA .nav-dd-menu::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 14px; }
+.dirA .dd-soon { display: flex; align-items: center; justify-content: space-between; gap: 14px; color: rgba(255,255,255,0.7); cursor: default; }
+.dirA .dd-soon .blur { filter: blur(4px); user-select: none; }
+.dirA .dd-soon small { font-size: 11px; white-space: nowrap; }
+.dirA .nav-mobile.open { gap: 14px; justify-content: flex-start; padding: 90px 0 40px; overflow-y: auto; background: rgba(0,0,0,0.94); }
+.dirA .nav-mobile a, .dirA .nav-mobile .dd-soon { font-size: 22px; }
+.dirA .nav-mobile .m-title { margin-top: 12px; font-size: 13px; color: rgba(255,255,255,0.45); }
+
+.dirA .v-lending { position: relative; overflow: hidden; background: #000; color: #fff; min-height: min(calc(100vh - 60px), 700px); display: flex; align-items: center; }
+.dirA .v-waves { position: absolute; inset: 0; }
+.dirA .v-lending::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.92) 20%, rgba(0,0,0,0.6) 42%, rgba(0,0,0,0) 62%); }
+.dirA .v-lending .inner { position: relative; z-index: 1; width: 100%; padding-top: 66px; padding-bottom: 66px; }
+.dirA .v-copy { max-width: 500px; display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
+.dirA .v-copy h2 { color: #fff; font-size: 56px; line-height: 1.04; font-weight: 400; letter-spacing: -0.035em; }
+.dirA .v-copy p { font-size: 17px; line-height: 1.6; color: rgba(255,255,255,0.75); }
+.dirA .v-fact b { display: block; font-size: 44px; font-weight: 400; line-height: 1.1; }
+.dirA .v-fact span { font-size: 14px; color: rgba(255,255,255,0.6); }
+.dirA .v-copy .btn-grad { display: inline-flex; padding: 13px 22px; border-radius: 999px; color: #fff; text-decoration: none; font-weight: 500; }
+@media (max-width: 760px) {
+  .dirA .v-copy h2 { font-size: 38px; }
+  .dirA .v-lending::after { background: rgba(0,0,0,0.68); }
+}
+
+.dirA .hero-sub { max-width: 640px; margin: 20px auto 0; padding: 0 20px; font-size: 17px; line-height: 1.6; color: rgba(255,255,255,0.8); }
+
+.dirA .hero .hero-sub + .hero-ctas { margin-top: 22px; }
+
+.dirA .v-copy .eyebrow { color: #EC008C; margin: 0 0 -12px; }
+.dirA .v-copy p + p { margin-top: -12px; }
+
+.dirA .circle-head .how-cta { pointer-events: auto; display: inline-flex; margin-top: 24px; padding: 13px 22px; border-radius: 999px; color: #fff; text-decoration: none; font-weight: 500; }
+
+.dirA .sentry { background: #000; color: #fff; padding: 96px 0; }
+.dirA .sentry-top { display: grid; grid-template-columns: 1.2fr 1fr; gap: 64px; align-items: center; }
+.dirA .sentry-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
+.dirA .sentry-copy .eyebrow { color: #EC008C; margin: 0; }
+.dirA .sentry-copy h2 { color: #fff; font-size: clamp(36px, 3.5vw, 46px); line-height: 1.08; font-weight: 400; letter-spacing: -0.035em; }
+.dirA .sentry p { font-size: 16px; line-height: 1.6; color: rgba(255,255,255,0.72); }
+.dirA .sentry-copy .btn-grad { display: inline-flex; margin-top: 8px; padding: 13px 22px; border-radius: 999px; color: #fff; text-decoration: none; font-weight: 500; }
+.dirA .sentry-model { position: relative; width: 100%; height: 540px; }
+.dirA .sentry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 48px; margin-top: 72px; }
+.dirA .sentry-grid span { font-size: 13px; color: #EC008C; }
+.dirA .sentry-grid h3 { margin: 10px 0; font-size: 21px; font-weight: 400; color: #fff; }
+@media (max-width: 860px) {
+  .dirA .sentry { padding: 64px 0; }
+  .dirA .sentry-top, .dirA .sentry-grid { grid-template-columns: 1fr; gap: 40px; }
+  .dirA .sentry-copy h2 { font-size: 36px; }
+  .dirA .sentry-model { height: 420px; }
+}
+
+.dirA .calib { position: relative; overflow: hidden; background: #000; color: #fff; padding: 96px 0; text-align: center; }
+.dirA .calib-bg { position: absolute; inset: 0; opacity: 0.6; }
+.dirA .calib .inner { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; }
+.dirA .calib .eyebrow { color: #EC008C; }
+.dirA .calib h2 { color: #fff; font-size: clamp(36px, 4.8vw, 62px); line-height: 1.05; font-weight: 400; letter-spacing: -0.035em; margin: 8px 0 24px; }
+.dirA .calib-lead { max-width: 640px; font-size: 17px; line-height: 1.6; color: rgba(255,255,255,0.8); }
+.dirA .calib .btn-grad { display: inline-flex; margin-top: 24px; padding: 13px 22px; border-radius: 999px; color: #fff; text-decoration: none; font-weight: 500; }
+.dirA .calib .calib-cards { width: 100%; max-width: 820px; grid-template-columns: repeat(2, 1fr); margin-top: 56px; text-align: left; }
+@media (max-width: 860px) { .dirA .calib { padding: 64px 0; } .dirA .calib .calib-cards { grid-template-columns: 1fr; } }
+
 /* ─── Proof / Open Curation strip ─────────────────────── */
 .dirA .proof {
   background: #000000;
   color: #ffffff;
-  border-top: 1px solid rgba(255,255,255,0.08);
 }
 .dirA .proof .inner {
   display: flex;
@@ -447,14 +768,13 @@ const dirAStyles = `
   color: rgba(255,255,255,0.7);
 }
 .dirA .proof-stats {
-  margin-top: 64px;
+  
   width: 100%;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid rgba(255,255,255,0.12);
 }
 .dirA .proof-stat {
-  padding: 40px 16px 0;
+  padding: 0 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -484,7 +804,7 @@ const dirAStyles = `
   .dirA .proof .inner { padding-top: 56px; padding-bottom: 56px; }
   .dirA .proof h2 { font-size: 32px; }
   .dirA .proof-text { font-size: 15px; }
-  .dirA .proof-stats { grid-template-columns: 1fr; margin-top: 40px; }
+  .dirA .proof-stats { grid-template-columns: 1fr; }
   .dirA .proof-stat { padding: 28px 16px; }
   .dirA .proof-stat + .proof-stat { border-left: 0; border-top: 1px solid rgba(255,255,255,0.12); }
   .dirA .proof-num { font-size: 44px; }
@@ -2356,6 +2676,21 @@ const dirAStyles = `
 }
 @media (max-width:640px){.dirA .team{padding:0 0 80px}.dirA .team-grid{grid-template-columns:1fr}.dirA .team-col{border-right:0 !important}}
 
+
+/* ─── Menu: stessa altezza per link e dropdown ─── */
+body .dirA .nav-links { align-items: center; }
+body .dirA .nav-links > .nav-dd { display: flex; align-items: center; height: 20px; }
+body .dirA .nav-links > a, body .dirA .nav-dd > button { display: inline-flex; align-items: center; gap: 4px; height: 20px; line-height: 20px; margin: 0; padding: 0; position: static; top: 0; }
+body .dirA .nav-links > .nav-dd:last-child .nav-dd-menu { left: auto; right: -12px; top: calc(100% + 12px); }
+
+/* ─── Scala tipografica mobile: titoli / testo / card ─── */
+@media (max-width: 760px) {
+  body .dirA .hero h1 { font-size: clamp(32px, 9.4vw, 52px); line-height: 1.08; }
+  body .dirA .v-copy h2, body .dirA .how h2, body .dirA .circle-head h2, body .dirA .sentry-copy h2, body .dirA .calib h2, body .dirA .team h2, body .dirA .contacts h2 { font-size: clamp(31px, 8.7vw, 42px); line-height: 1.12; text-wrap: balance; }
+  body .dirA .hero-sub, body .dirA .v-copy p, body .dirA p.circle-arch, body .dirA .sentry p, body .dirA p.calib-lead { font-size: 15px; line-height: 1.6; }
+  body .dirA .how-card h3, body .dirA .sentry-grid h3 { font-size: 19px; }
+  body .dirA .how-card p, body .dirA .sentry-grid p { font-size: 14px; line-height: 1.55; }
+}
 `;
 
 function DirectionA() {
@@ -2389,12 +2724,29 @@ function DirectionA() {
             <span>nysa</span>
           </div>
           <div className="nav-links">
-            <a href="#how">What is Nysa</a>
-            <a href="#market-as-a-service">Market-as-a-Service</a>
-            <a href="#risk">Risk-Framework</a>
-            <a href="#roadmap">Roadmap</a>
-            <a href="#team">Team</a>
-            <a href="#contacts">Contact Us</a>
+            <div className="nav-dd">
+              <button type="button">Vaults <span aria-hidden="true">▾</span></button>
+              <div className="nav-dd-menu">
+                <a href="#vaults">Lending</a>
+<span className="dd-soon" aria-disabled="true"><span className="blur" aria-hidden="true">Looping</span><small>Coming Soon</small></span>
+<span className="dd-soon" aria-disabled="true"><span className="blur" aria-hidden="true">Delta Neutral</span><small>Coming Soon</small></span>
+              </div>
+            </div>
+            <a href="#how">Methodology</a>
+            <div className="nav-dd">
+              <button type="button">Risk Framework <span aria-hidden="true">▾</span></button>
+              <div className="nav-dd-menu">
+                <a href="#sentry">Sentry</a>
+<a href="#risk">Calibration</a>
+              </div>
+            </div>
+            <div className="nav-dd">
+              <button type="button">About <span aria-hidden="true">▾</span></button>
+              <div className="nav-dd-menu">
+                <a href="#team">Team</a>
+<a href="#contacts">Contacts</a>
+              </div>
+            </div>
           </div>
           <button className={menuOpen ? "nav-hamburger open" : "nav-hamburger"} onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">
             <span></span><span></span><span></span>
@@ -2402,29 +2754,34 @@ function DirectionA() {
         </div>
       </nav>
       <div className={menuOpen ? "dirA nav-mobile open" : "dirA nav-mobile"}>
-        <a href="#how" onClick={() => setMenuOpen(false)}>What is Nysa</a>
-        <a href="#market-as-a-service" onClick={() => setMenuOpen(false)}>Market-as-a-Service</a>
-        <a href="#risk" onClick={() => setMenuOpen(false)}>Risk-Framework</a>
-        <a href="#roadmap" onClick={() => setMenuOpen(false)}>Roadmap</a>
+        <span className="m-title">Vaults</span>
+        <a href="#vaults" onClick={() => setMenuOpen(false)}>Lending</a>
+        <span className="dd-soon" aria-disabled="true"><span className="blur" aria-hidden="true">Looping</span><small>Coming Soon</small></span>
+        <span className="dd-soon" aria-disabled="true"><span className="blur" aria-hidden="true">Delta Neutral</span><small>Coming Soon</small></span>
+        <a href="#how" onClick={() => setMenuOpen(false)}>Methodology</a>
+        <span className="m-title">Risk Framework</span>
+        <a href="#sentry" onClick={() => setMenuOpen(false)}>Sentry</a>
+        <a href="#risk" onClick={() => setMenuOpen(false)}>Calibration</a>
+        <span className="m-title">About</span>
         <a href="#team" onClick={() => setMenuOpen(false)}>Team</a>
-        <a href="#contacts" onClick={() => setMenuOpen(false)}>Contact Us</a>
+        <a href="#contacts" onClick={() => setMenuOpen(false)}>Contacts</a>
       </div>
 
       {/* ─── Hero ─── */}
       <section className="hero">
         <div className="inner">
           <h1>
-            <em>Open</em> Curation for<br />
-            the <em>Tokenized</em> Economy
+            <em>Open</em> Vaults for<br />
+            every risk appetite.
           </h1>
+          <p className="hero-sub">Nysa is a curator built with a clear mission: to create innovative vaults, introducing new yield primitives while maintaining an open-source, governance-driven methodology.</p>
           <div className="hero-ctas">
-            <a href="https://app.nysa.finance" className="btn-grad" target="_blank" rel="noopener noreferrer">
+            <a href="https://app.nysa.finance/earn" className="btn-grad" target="_blank" rel="noopener noreferrer">
               Enter App
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
                 <path d="M3 11L11 3M11 3H5M11 3V9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               </svg>
             </a>
-            <a href="https://nysa-finance.gitbook.io/nysa" className="btn-ghost">Read the docs</a>
           </div>
           <div className="hero-video">
             <video src="assets/hero.mp4" autoPlay muted loop playsInline></video>
@@ -2435,13 +2792,7 @@ function DirectionA() {
       {/* ─── Proof — Open Curation + key numbers ─── */}
       <section className="proof">
         <div className="inner">
-          <h2>
-            Deposit Cap reached in 20 Days.<br />
-            DeFi Needs the <em>Open Curation.</em>
-          </h2>
-          <p className="proof-text">
-            Featured by Solana, Ondo Finance, and Plume, and backed by Superteam, Nysa is seeing a clear consensus from both retail users and major institutions: curation must be governance-driven, supported by more advanced and transparent risk management systems.
-          </p>
+
           <div className="proof-stats">
             <div className="proof-stat">
               <div className="proof-num">{fmtUsd(tvl)}</div>
@@ -2452,8 +2803,8 @@ function DirectionA() {
               <div className="proof-label">Unique Users</div>
             </div>
             <div className="proof-stat">
-              <div className="proof-num">+60</div>
-              <div className="proof-label">Active Depositors</div>
+              <div className="proof-num">ZERO</div>
+              <div className="proof-label">Bad Debt &amp; Liquidity Stress Events since launch</div>
             </div>
           </div>
         </div>
@@ -2478,6 +2829,21 @@ function DirectionA() {
         </div>
       </div>
 
+      {/* ─── Vaults — Lending ─── */}
+      <section className="v-lending" id="vaults">
+        <SquareWaves />
+        <div className="inner">
+          <div className="v-copy">
+            <div className="eyebrow">Lending Vaults</div>
+            <h2>High Yield.<br />Full Liquidity.</h2>
+            <p>Nysa-Curated Lending Vaults are designed to maximize yields while minimizing lender risk.</p>
+            <p>RWA Prime, our first case study, is a Kamino Vault designed to optimize exposure to high-quality RWAs while addressing duration risk overlooked by conventional IRMs.</p>
+            <p>The result: 80%+ instantly withdrawable liquidity, even during liquidity stress, with a benchmark APY of 4–6%.</p>
+            <a href="https://app.nysa.finance/earn/rwa-prime" className="btn-grad" target="_blank" rel="noopener noreferrer">Explore RWA Prime</a>
+          </div>
+        </div>
+      </section>
+
       {/* ─── How Nysa works — brain hologram + concept cards ─── */}
       <section className="circle-section" id="how">
         {/* 3D brain hologram as section background */}
@@ -2486,183 +2852,100 @@ function DirectionA() {
         </div>
 
         <div className="circle-head">
-          <div className="eyebrow">What is Nysa</div>
+          <div className="eyebrow">Methodology</div>
           <h2>
             The <em>Open</em> Standard<br />
             for Credit Market Curation.
           </h2>
         <p className="circle-arch">
-          Today's curators are closed boxes: depositors can't see where funds go,
-          parameters change without notice, zero community channels.
+          Imagine a governance where anyone can propose a new Vault, and anyone can discuss and approve it.
           <br />
-          <b>Nysa introduces the Open-Standard, based on three pillars:</b>
+          <b>This is true Curation for Open Finance: Nysa.</b>
         </p>
+        <a href="https://discord.gg/pk8qf25nqf" className="btn-grad how-cta" target="_blank" rel="noopener noreferrer">Explore Governance</a>
         </div>
 
         <div className="circle-stage">
         <div className="how-cards">
           <div className="how-card">
             <div className="num">01</div>
-            <h3>Transparency</h3>
+            <h3>Transparent</h3>
             <p>
-              Market parameter changes, timelocked and tracked live in the UI;
-              due diligence on every counterparty; independent ratings; historical realized APY shown; community
-              channels for instant lender ↔ team communication.
+              Vaults, parameters, allocations and security measures are discussed by governance, executed through a timelocked multisig and shown to everyone in the UI.
             </p>
           </div>
           <div className="how-card">
             <div className="num">02</div>
             <h3>Governance-Driven</h3>
             <p>
-              Community-approved entities originate new markets; $NYSA holders will vote on each one;
-              anyone can propose, nobody can bypass the vote.
+              Anyone can propose a new Vault, update or change, on any chain, and anyone can discuss it and vote on the outcome.
             </p>
           </div>
           <div className="how-card">
             <div className="num">03</div>
-            <h3>Open-Source Methodology</h3>
+            <h3>Open-Source</h3>
             <p>
-              Open-source, DAO-approved risk methodologies:
-              Market Parameters Calibration, Vaults Allocations
+              Allocation methodologies, parameter calibration and security systems are all open-source and verifiable on-chain by anyone.
             </p>
           </div>
         </div>
         </div>{/* end .circle-stage */}
       </section>
 
-      {/* ─── Two Sides — Lenders & Borrowers ─── */}
-      <SidesSection />
-
-
-      {/* ─── Risk Framework ─── */}
-      <section className="section risk" id="risk">
+      {/* ─── Risk Framework — Sentry ─── */}
+      <section className="sentry" id="sentry">
         <div className="inner">
-        <div className="risk-grid">
-          <div>
-            <div className="eyebrow">Risk Framework</div>
-            <h2 className="section-title">
-              Engineered to be <em>boring</em>,<br />
-              where it counts.
-            </h2>
-            <p className="section-lead">
-              Nysa deploys markets only on <b style={{ color:'#fff', fontWeight: 500 }}>bulletproof infrastructure</b> —
-              Kamino, Morpho — layered with a risk-management approach
-              compatible with <b style={{ color:'#fff', fontWeight: 500 }}>ISO 31000</b>.
-            </p>
-            <div className="risk-points">
-              <div className="p">
-                <div className="n">01</div>
-                <div>
-                  <b>ISO 31000 Compatible</b>
-                  <span>We follow an ISO 31000–compatible approach: every risk related to our markets is identified, assessed, mitigated, and continuously monitored.</span>
-                </div>
-              </div>
-              <div className="p">
-                <div className="n">02</div>
-                <div>
-                  <b>Isolated</b>
-                  <span>Every market is isolated from the others. Any issue is contained and frozen within that single market — no contagion, no spillover.</span>
-                </div>
-              </div>
-              <div className="p">
-                <div className="n">03</div>
-                <div>
-                  <b>Real-Time Monitoring</b>
-                  <span>Top-notch monitoring systems (OpenZeppelin) watch every market on every chain in real time — detecting and mitigating anomalies as they happen.</span>
-                </div>
-              </div>
+          <div className="sentry-top">
+            <div className="sentry-copy">
+              <div className="eyebrow">Risk Framework</div>
+              <h2>Prevent Bad Debt, in Seconds.<br />Meet Sentry.</h2>
+              <p>Imagine an agent working 24/7 to protect the vaults you deposit into, continuously monitoring the health of their underlying markets and automatically exiting positions whenever risks are detected.</p>
+              <p>That’s Sentry: the deterministic guardian agent powering Nysa-Curated Vaults.</p>
+              <a href="https://app.nysa.finance/sentry" className="btn-grad" target="_blank" rel="noopener noreferrer">Explore Sentry</a>
+            </div>
+            <SentryModel />
+          </div>
+          <div className="sentry-grid">
+            <div>
+              <span>01</span>
+              <h3>Market Status</h3>
+              <p>Sentry continuously monitors the status of underlying markets. If a market freeze or read-only mode is detected, it automatically withdraws the entire allocation.</p>
+            </div>
+            <div>
+              <span>02</span>
+              <h3>Price Feeds</h3>
+              <p>Sentry monitors price feeds for anomalies and tracks issuer solvency. If critical issues arise, it automatically exits the affected market exposure.</p>
+            </div>
+            <div>
+              <span>03</span>
+              <h3>Token-Level Anomalies</h3>
+              <p>Infinite minting attacks, token freezes, or transfer locks are all exit signals. Sentry monitors risks at the token level, automatically unwinding Nysa-Curated Vaults’ exposure when necessary.</p>
             </div>
           </div>
-
-          {/* Right-side — shield animation */}
-          <div className="risk-visual" style={{
-            aspectRatio: '4 / 3',
-            background: 'transparent',
-            border: 'none',
-            borderRadius: 30,
-            padding: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            overflow: 'hidden',
-          }}>
-            <video src="assets/shield-animation.mp4" autoPlay muted loop playsInline style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'contain',
-            }} />
-          </div>
         </div>
-
-        </div>{/* end .inner */}
       </section>
 
-      {/* ─── Roadmap ─── */}
-      <section className="section" id="roadmap" style={{ background: 'white' }}>
+      {/* ─── Calibration ─── */}
+      <section className="calib" id="risk">
+        <CalibShape />
         <div className="inner">
-        <div className="roadmap-head">
-          <div>
-            <div className="eyebrow">Roadmap</div>
-            <h2 className="section-title">
-              Where Nysa is <em>going</em>.
-            </h2>
+          <div className="eyebrow">Calibration</div>
+          <h2>A Quantitative Approach.<br />To Every Decision.</h2>
+          <p className="calib-lead">Every proposal and methodology in Nysa governance must be backed by a rigorous data-driven or quantitative approach, demonstrated in an open-source way.</p>
+          <a href="https://nysa-finance.gitbook.io/nysa/workflows/risk-management" className="btn-grad" target="_blank" rel="noopener noreferrer">Read Methodology</a>
+          <div className="how-cards calib-cards">
+            <div className="how-card">
+              <div className="num">01</div>
+              <h3>Risk Parameters</h3>
+              <p>Every market has parameters calibrated by quantitative models that take in all historical data and run Monte Carlo simulations or, for yield-bearing assets, use computed default probabilities.</p>
+            </div>
+            <div className="how-card">
+              <div className="num">02</div>
+              <h3>Vault Allocations</h3>
+              <p>A governance-driven risk-grading system based on covariance matrices defines, for each risk appetite, how much to allocate to each market.</p>
+            </div>
           </div>
         </div>
-
-        <div className="roadmap-grid">
-          <div className="road-col r-next">
-            <span className="phase">Phase 01 · Q4 2026</span>
-            <span className="status next">Next</span>
-            <h4>First <em>Market</em></h4>
-            <p>
-              Our first market goes live on Solana, built on Kamino's
-              lending infrastructure.
-            </p>
-            <div className="bar"><i></i></div>
-          </div>
-          <div className="road-col r-later">
-            <span className="phase">Phase 02 · Q4 2026–Q1 2027</span>
-            <span className="status later">Later</span>
-            <h4>RWA Credit <em>Scaling</em></h4>
-            <p>
-              Deployment of at least three additional markets backed by RWA
-              and launch of the RWA Vault curated by Nysa on Kamino.
-            </p>
-            <div className="bar"><i></i></div>
-          </div>
-          <div className="road-col r-later">
-            <span className="phase">Phase 03 · Q2 2027</span>
-            <span className="status later">Later</span>
-            <h4>Open Standards <em>Launch</em></h4>
-            <p>
-              TGE with a public INO, launch of the DAO for market
-              origination and curation, the staking module, the
-              stNYSA credit market, Open-sourcing Risk Methodology
-            </p>
-            <div className="bar"><i></i></div>
-          </div>
-          <div className="road-col r-later">
-            <span className="phase">Phase 04 · Q3 2027</span>
-            <span className="status later">Later</span>
-            <h4>SIG <em>Vault</em></h4>
-            <p>
-              Launch of the Skin-In-the-Game vault, to enhance lender yields and improve their risk exposure management.
-            </p>
-            <div className="bar"><i></i></div>
-          </div>
-          <div className="road-col r-later">
-            <span className="phase">Phase 05 · Q4 2027</span>
-            <span className="status later">Later</span>
-            <h4><em>Scaling</em></h4>
-            <p>
-              New services — Credit Market Vaults, Hyperliquid Vaults,
-              Pendle Markets Curation — alongside continued growth of
-              Nysa-curated credit markets.
-            </p>
-            <div className="bar"><i></i></div>
-          </div>
-        </div>
-        </div>{/* end .inner */}
       </section>
 
       {/* ─── Contacts ─── */}
@@ -2773,13 +3056,12 @@ function DirectionA() {
         <div className="f-brand">
           <img src="assets/logo.png" alt="" />
           <p>Open Curation for Credit Markets.</p>
+          <small>3D: <a href="https://sketchfab.com/3d-models/wave-function-c25ab6aa52f3410db78cc38fdb097ca0">Wave Function</a> by Tycho Magnetic Anomaly, <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, modified · <a href="https://sketchfab.com/3d-models/tulle-by-forwiss-passau-64b1b238d45647cf9b9fe56159f11132">Tülle by FORWISS, Passau</a> by Alba, <a href="http://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, modified</small>
         </div>
         <div className="footer-col">
           <h4>Protocol</h4>
-          <a href="#how">What is Nysa</a>
-          <a href="#market-as-a-service">Market-as-a-Service</a>
+          <a href="#how">Methodology</a>
           <a href="#risk">Risk Framework</a>
-          <a href="#roadmap">Roadmap</a>
             <a href="#team">Team</a>
           <a href="#contacts">Contact Us</a>
         </div>
@@ -2808,6 +3090,51 @@ function DirectionA() {
 }
 
 // ── Brain hologram (Three.js, montato dal modulo in <head>) ─────────────
+function SentryModel() {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    let cleanup = null, timer = null;
+    const mount = () => {
+      if (window.NysaSentryMount && ref.current) cleanup = window.NysaSentryMount(ref.current);
+      else timer = setTimeout(mount, 100);
+    };
+    mount();
+    return () => { clearTimeout(timer); if (cleanup) cleanup(); };
+  }, []);
+  return <div ref={ref} className="sentry-model" role="img" aria-label="Sentry, the Nysa guardian agent" />;
+}
+
+function CalibShape() {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    let cleanup = null, timer = null;
+    const mount = () => {
+      if (window.NysaCalibMount && ref.current) cleanup = window.NysaCalibMount(ref.current);
+      else timer = setTimeout(mount, 100);
+    };
+    mount();
+    return () => { clearTimeout(timer); if (cleanup) cleanup(); };
+  }, []);
+  return <div ref={ref} className="calib-bg" aria-hidden="true" />;
+}
+
+function SquareWaves() {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    let cleanup = null, timer = null, tries = 0;
+    const mount = () => {
+      if (window.NysaWavesMount && ref.current) cleanup = window.NysaWavesMount(ref.current);
+      else {
+        if (++tries === 50 && ref.current) ref.current.parentNode.insertAdjacentHTML('beforeend', '<p style="position:absolute;right:24px;bottom:24px;z-index:5;color:#fff">Modulo Three.js non caricato: controlla la Console</p>');
+        timer = setTimeout(mount, 100);
+      }
+    };
+    mount();
+    return () => { clearTimeout(timer); if (cleanup) cleanup(); };
+  }, []);
+  return <div ref={ref} className="v-waves" aria-hidden="true" />;
+}
+
 function BrainParticles() {
   const ref = React.useRef(null);
 
@@ -2835,80 +3162,6 @@ function BrainParticles() {
 }
 
 // ── Two Sides — Lenders & Borrowers (white, animata on-scroll) ───────────
-function SidesSection() {
-  const ref = React.useRef(null);
-  const [inView, setInView] = React.useState(false);
-
-  React.useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) {
-          setInView(true);
-          io.disconnect();
-        }
-      },
-      { threshold: 0.3 }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
-  return (
-    <section ref={ref} className={inView ? 'sides-section in' : 'sides-section'} id="market-as-a-service">
-      <div className="inner">
-        <div className="sides-head">
-          <div className="eyebrow">Market-as-a-Service</div>
-          <h2 className="section-title">
-            Curation for <em>tokenized</em> assets,<br />
-            end to end.
-          </h2>
-          <p>
-            Around 90% of on-chain RWAs actually sit idle. We aim to unlock their potential by curating their entire Credit Markets pipeline according to our Open Standard.
-          </p>
-        </div>
-
-        <div className="sides-diagram">
-          <div className="sides-card a">
-            <div className="role"><span className="dot"></span>01</div>
-            <h3>Due Diligence</h3>
-            <p>Independent rating for every asset. In-depth due diligence on every counterparty. Onboarding for mint/redeem, where needed.</p>
-          </div>
-          <div className="sides-card b">
-            <div className="role"><span className="dot"></span>02</div>
-            <h3>Liquidity</h3>
-            <p>DEX and credit market liquidity seed — enough depth for liquidations and immediate borrower access to loans. We run liquidations ourselves, to prevent bad debt.</p>
-          </div>
-          <div className="sides-hub">
-            <svg className="sides-ring" viewBox="0 0 210 210" fill="none">
-              <defs>
-                <linearGradient id="sides-grad" x1="0" y1="0" x2="210" y2="210" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#EC008C" />
-                  <stop offset="55%" stopColor="#F94075" />
-                  <stop offset="100%" stopColor="#FC6767" />
-                </linearGradient>
-              </defs>
-              <circle cx="105" cy="105" r="90" stroke="url(#sides-grad)" strokeWidth="1.2" strokeLinecap="round" className="ring-draw" opacity="0.55" />
-              <circle cx="105" cy="105" r="90" stroke="url(#sides-grad)" strokeWidth="2" strokeLinecap="round" strokeDasharray="42 524" className="ring-arc" />
-            </svg>
-            <img src="assets/logo-mark.png" alt="Nysa" />
-          </div>
-          <div className="sides-card c">
-            <div className="role"><span className="dot"></span>03</div>
-            <h3>Curation</h3>
-            <p>Defining the best collateral and loan assets. Calculating risk parameters and optimized interest rate models.</p>
-          </div>
-          <div className="sides-card d">
-            <div className="role"><span className="dot"></span>04</div>
-            <h3>Distribution</h3>
-            <p>APY boosters, $NYSA farming, and listings on the Nysa interface and our lending partners' front-ends, for retail and institutional lenders.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
 
 // ── Team ────────────────────────────────────────────────────────────────
 const TEAM = [
