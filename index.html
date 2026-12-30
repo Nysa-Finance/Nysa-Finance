@@ -15,7 +15,7 @@
       }
     </script>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title> Nysa | The New Frontiers of DeFi Vaults</title>
+    <title>Nysa | Open Curation for Credit Markets</title>
     <link rel="icon" type="image/png" href="assets/logo.png?v=2" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -902,27 +902,24 @@ const dirAStyles = `
   to   { opacity: 1; transform: translateY(0); }
 }
 
-.dirA .hero-video {
-  position: relative;
-  margin-top: 48px;
+.dirA .hero-rings {
+  pointer-events: none;
+  margin-top: -46px;
   width: calc(100% + 80px);
   margin-left: -40px;
   margin-right: -40px;
-  max-width: none;
-  background: #000000;
-  overflow: hidden;
+  height: clamp(220px, 42vw, 540px);
 }
-.dirA .hero-video video {
-  width: 100%;
-  min-width: 800px;
-  aspect-ratio: 16 / 9;
-  height: auto;
-  display: block;
-  object-fit: cover;
-  margin: 0 auto;
-  left: 50%;
-  position: relative;
-  transform: translateX(-50%);
+.dirA .hero-rings canvas { display: block; width: 100%; height: 100%; }
+.dirA .hero .inner { padding-bottom: 32px; }
+@media (max-width: 640px) {
+  .dirA .hero { overflow: hidden; }
+  .dirA .hero-rings {
+    flex-shrink: 0;
+    width: 160vw;
+    height: 87vw;
+    margin: -32px 0 0;
+  }
 }
 
 /* Backers strip — fixed label + scrolling logo marquee */
@@ -2676,6 +2673,147 @@ body .dirA .nav-links > .nav-dd:last-child .nav-dd-menu { left: auto; right: -12
 }
 `;
 
+// ─── Anelli di vetro della hero ───
+const RINGS_FS = `
+precision highp float;
+uniform vec2 res, mouse;
+uniform float t;
+mat3 M1, M2;
+const vec3 C1 = vec3(-1.02,-.20,0.), C2 = vec3(.86,.06,-.1);
+
+mat3 basis(vec3 y){
+  y = normalize(y);
+  vec3 x = normalize(cross(y, vec3(0.,0.,1.) + vec3(0.,.3,0.)));
+  return mat3(x, y, cross(x,y));
+}
+float ringL(vec3 w){
+  vec3 p = (w-C1)*M1;
+  float a = atan(p.z,p.x);
+  float R = .735 + .022*sin(2.*a+t*.7) + .012*sin(3.*a-t*.5);
+  float r = .21 + .028*sin(a+t*.8) + .012*sin(3.*a-t);
+  vec2 q = vec2(length(p.xz)-R, p.y - .045*sin(2.*a-t*.6));
+  return (length(q*vec2(1.,1.12))-r)*.9;
+}
+float ringR(vec3 w){
+  vec3 p = (w-C2)*M2;
+  float a = atan(p.z,p.x), l = length(p.xz);
+  float R = .60 + .02*sin(2.*a-t*.6) + .01*sin(3.*a+t*.4);
+  vec2 q = vec2(l-R, p.y - .025*sin(2.*a+t*.5));
+  vec2 d = abs(q) - vec2(.045,.055+.015*sin(a-t*.7));
+  float rim = length(max(d,0.)) + min(max(d.x,d.y),0.) - .085;
+  return rim*.9;
+}
+float map(vec3 p){
+  float a = length(p-C1)-1.1, b = length(p-C2)-.95;
+  return min(a>.1 ? a : ringL(p), b>.1 ? b : ringR(p));
+}
+vec3 normal(vec3 p){
+  vec2 k = vec2(1.,-1.)*.0025;
+  return normalize(k.xyy*map(p+k.xyy)+k.yyx*map(p+k.yyx)+k.yxy*map(p+k.yxy)+k.xxx*map(p+k.xxx));
+}
+const vec3 PINK = vec3(.925,0.,.549), CORAL = vec3(.988,.404,.404), GLOW = vec3(1.,.80,.84);
+float band(float x, float c, float w){ return 1.-smoothstep(w*.3, w, abs(x-c)); }
+vec3 streaks(vec3 col, vec3 r, float k){
+  float a = dot(r, normalize(vec3(.75,-.55,.35)));
+  float b = dot(r, normalize(vec3(-.25,.95,.18)));
+  float c = dot(r, normalize(vec3(.35,.80,-.50)));
+  col = mix(col, PINK, k*.95*band(a,.60,.14));
+  col = mix(col, CORAL, k*.60*band(a,.34,.18));
+  col = mix(col, CORAL, k*.90*band(b,-.66,.15));
+  col = mix(col, PINK, k*.70*band(c,-.74,.10));
+  col = mix(col, GLOW, k*.90*band(b,.78,.09));
+  col = mix(col, GLOW, k*.45*band(a,-.55,.06));
+  return col;
+}
+void main(){
+  M1 = basis(vec3(.04+.08*sin(t*.31)+mouse.x*.35, -.20+.10*sin(t*.23)+mouse.y*.3, 1.));
+  M2 = basis(vec3(.34+.08*sin(t*.27)+mouse.x*.3, .84, .44+.09*sin(t*.21)-mouse.y*.3));
+  // inquadratura stretta attorno ai due anelli
+  float unit = min(res.y/2.05, res.x/3.8);
+  vec2 p = (gl_FragCoord.xy - .5*res)/unit + vec2(-.19,-.18);
+  vec3 ro = vec3(0.,0.,6.), rd = normalize(vec3(p,-6.));
+  float d = 4.2, h = 1.; bool hit = false;
+  for(int i=0;i<90;i++){
+    h = map(ro+rd*d);
+    if(h<.0012){ hit = true; break; }
+    d += h;
+    if(d>7.8) break;
+  }
+  vec3 col = vec3(0.);
+  if(hit){
+    vec3 pos = ro+rd*d, n = normal(pos);
+    vec3 ri = refract(rd, n, .72);
+    float s = .01;
+    for(int i=0;i<40;i++){
+      float hh = -map(pos+ri*s);
+      if(hh<.0008) break;
+      s += max(hh,.006);
+    }
+    vec3 q = pos+ri*s, nq = normal(q);
+    float facing = clamp(dot(n,-rd),0.,1.);
+    float edge = pow(1.-facing, 1.5);
+    vec3 grad = mix(PINK, CORAL, smoothstep(-.7,.7, n.y*.6 - n.x*.4 + .25*sin(p.x*2.+p.y*1.5+t*.4)));
+    // il corpo resta scuro e trasparente, i bordi si accendono
+    col = grad*(.025 + .09*s + .95*edge*edge);
+    col = streaks(col, reflect(ri, -nq), .42);
+    vec3 r = reflect(rd, n);
+    col = streaks(col, r, .10+.85*edge);
+    col = col*1.3 + grad*(.75*pow(1.-facing,1.8) + .04);
+    col += mix(CORAL, GLOW, .4)*.55*pow(1.-facing,4.);
+    float light = max(dot(n, normalize(vec3(-.30,.65,.70))),0.);
+    col *= .92 + .18*light;
+    col += .75*pow(max(dot(r, normalize(vec3(-.3,.65,.7))),0.), 50.);
+  }
+  col += (fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;
+  gl_FragColor = vec4(hit ? col : vec3(0.),1.);
+}
+`;
+function HeroRings() {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    const cv = ref.current, gl = cv.getContext('webgl', { antialias: false });
+    if (!gl) return;
+    const sh = (type, src) => {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, RINGS_FS));
+    gl.linkProgram(pr); gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+    const a = gl.getAttribLocation(pr, 'a');
+    gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    const uRes = gl.getUniformLocation(pr, 'res'), uT = gl.getUniformLocation(pr, 't'), uM = gl.getUniformLocation(pr, 'mouse');
+    const speed = matchMedia('(prefers-reduced-motion: reduce)').matches ? .15 : 1;
+    let scale = Math.min(Math.max(devicePixelRatio, 1.5), 1.6), mx = 0, my = 0, x = 0, y = 0;
+    let t = 0, last = 0, slow = 0, raf = 0;
+    const move = e => { mx = e.clientX / innerWidth - .5; my = .5 - e.clientY / innerHeight; };
+    const frame = now => {
+      const dt = Math.min(now - last, 100); last = now; t += dt / 1000 * speed;
+      slow = dt > 34 ? slow + 1 : 0;
+      if (slow > 20 && scale > .8) { scale *= .85; slow = 0; }
+      const w = Math.round(cv.clientWidth * scale), h = Math.round(cv.clientHeight * scale);
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; gl.viewport(0, 0, w, h); }
+      x += (mx - x) * .05; y += (my - y) * .05;
+      gl.uniform2f(uRes, w, h); gl.uniform1f(uT, t); gl.uniform2f(uM, x, y);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      raf = requestAnimationFrame(frame);
+    };
+    // disegna solo quando la hero è visibile
+    const io = new IntersectionObserver(([e]) => {
+      cancelAnimationFrame(raf);
+      if (e.isIntersecting) { last = performance.now(); raf = requestAnimationFrame(frame); }
+    });
+    io.observe(cv);
+    addEventListener('pointermove', move);
+    return () => { cancelAnimationFrame(raf); io.disconnect(); removeEventListener('pointermove', move); };
+  }, []);
+  return <div className="hero-rings" aria-hidden="true"><canvas ref={ref}></canvas></div>;
+}
+
 function DirectionA() {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [tvl, setTvl] = React.useState(null);
@@ -2766,9 +2904,7 @@ function DirectionA() {
               </svg>
             </a>
           </div>
-          <div className="hero-video">
-            <video src="assets/hero.mp4" autoPlay muted loop playsInline></video>
-          </div>
+          <HeroRings />
         </div>
       </section>
 
